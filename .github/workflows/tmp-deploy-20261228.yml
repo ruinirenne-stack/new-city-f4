@@ -1,0 +1,31 @@
+name: tmp-deploy-f4
+"on": workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download verify and replace index.html
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release download tmp-f4-deploy-20261228 --repo ruinirenne-stack/new-city-f4 --pattern f4-index.zip --dir /tmp/f4
+          unzip -o /tmp/f4/f4-index.zip -d /tmp/f4/unpacked
+          f=/tmp/f4/unpacked/new-city-f4-xin-fen-xiang-ban.html
+          test -f "$f"
+          size=$(stat -c%s "$f")
+          echo "size=$size"
+          test "$size" = "57387905"
+          echo "1ba7f5ba1e567dd327385e5504535d251705085a7450ebc2194e7fed6da7b0a9  $f" | sha256sum -c -
+          cp "$f" index.html
+          test "$(stat -c%s index.html)" = "57387905"
+          echo "1ba7f5ba1e567dd327385e5504535d251705085a7450ebc2194e7fed6da7b0a9  index.html" | sha256sum -c -
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add index.html
+          git status --short
+          git commit -m "Deploy NEW CITY F4 slim index.html"
+          git push origin HEAD:main
