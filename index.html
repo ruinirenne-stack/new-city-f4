@@ -178,11 +178,62 @@ function mergeShared(remote){
 function ensureSyncPill(){
  if(syncPillEl||typeof document==="undefined"||!document.body)return syncPillEl;
  var el=document.createElement("button");
- el.type="button";el.setAttribute("aria-live","polite");
- el.title="共享内容会通过云端同步给四个人；设备绑定和密码只存在这台设备。";
- el.style.cssText="position:fixed;left:10px;bottom:calc(124px + max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)));z-index:65;border:1px solid rgba(220,190,202,.75);background:rgba(255,253,252,.78);color:#a58a97;font-size:11px;font-weight:700;letter-spacing:.1em;padding:5px 10px;border-radius:999px;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);cursor:pointer;transition:opacity .6s";
+ el.type="button";el.setAttribute("aria-live","polite");el.setAttribute("data-sync-pill","true");
+ el.title="共享内容会通过云端同步给四个人；设备绑定和密码只存在这台设备。可沿左侧上下拖动。";
+ el.style.cssText="position:fixed;left:10px;top:224px;z-index:65;border:1px solid rgba(220,190,202,.75);background:rgba(255,253,252,.78);color:#a58a97;font-size:11px;font-weight:700;letter-spacing:.1em;padding:5px 10px;border-radius:999px;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;transition:opacity .6s";
  el.textContent="☁ 同步中…";
- el.addEventListener("click",function(){if(dirtyShared)pushCloud();else pullCloud(true)});
+ /* 固定贴左侧，只沿竖直方向移动；初始落在标题下方、礼盒上方的空白处，
+    与右上方音乐小唱片同高。拖动位置记在本机，下次打开还在原处。 */
+ var POS_KEY="f4-sync-pill-y";
+ function defaultTop(){return window.innerWidth<640?224:196}
+ function clampTop(y){
+  var min=window.innerWidth<640?188:150;
+  /* 下限留出左下角「重置绑定」和底部安全区的位置，拖到底也不和它重叠 */
+  var max=Math.max(min,window.innerHeight-208);
+  return Math.min(Math.max(min,y),max);
+ }
+ var savedTop=null;
+ try{savedTop=JSON.parse(localStorage.getItem(POS_KEY))}catch(e){}
+ var hasCustomTop=typeof savedTop==="number"&&isFinite(savedTop);
+ var currentTop=clampTop(hasCustomTop?savedTop:defaultTop());
+ function applyTop(y){currentTop=clampTop(y);el.style.top=currentTop+"px"}
+ function rememberTop(){
+  hasCustomTop=true;
+  try{localStorage.setItem(POS_KEY,JSON.stringify(currentTop))}catch(e){}
+ }
+ applyTop(currentTop);
+ var drag=null,suppressClickUntil=0;
+ el.addEventListener("pointerdown",function(ev){
+  if(ev.button!==undefined&&ev.button!==0)return;
+  drag={id:ev.pointerId,startY:ev.clientY,startTop:currentTop,moved:false};
+  try{el.setPointerCapture(ev.pointerId)}catch(e){}
+ });
+ el.addEventListener("pointermove",function(ev){
+  if(!drag||drag.id!==ev.pointerId)return;
+  var dy=ev.clientY-drag.startY;
+  if(!drag.moved&&Math.abs(dy)<7)return; /* 小于阈值算点按，不误触拖动 */
+  drag.moved=true;el.style.cursor="grabbing";
+  applyTop(drag.startTop+dy);
+  ev.preventDefault();
+ });
+ function endDrag(ev){
+  if(!drag||drag.id!==ev.pointerId)return;
+  var moved=drag.moved;drag=null;el.style.cursor="grab";
+  if(moved){suppressClickUntil=Date.now()+400;rememberTop()}
+ }
+ el.addEventListener("pointerup",endDrag);
+ el.addEventListener("pointercancel",endDrag);
+ el.addEventListener("keydown",function(ev){
+  if(ev.key!=="ArrowUp"&&ev.key!=="ArrowDown")return;
+  ev.preventDefault();
+  applyTop(currentTop+(ev.key==="ArrowUp"?-16:16));
+  rememberTop();
+ });
+ window.addEventListener("resize",function(){applyTop(hasCustomTop?currentTop:defaultTop())});
+ el.addEventListener("click",function(ev){
+  if(Date.now()<suppressClickUntil){ev.preventDefault();return} /* 刚拖完不触发重试 */
+  if(dirtyShared)pushCloud();else pullCloud(true);
+ });
  document.body.appendChild(el);syncPillEl=el;
  setInterval(function(){ /* 弹窗打开时先躲起来，不挡表单（重置绑定的隐藏弹窗不算） */
   var dialogs=document.querySelectorAll('[role="dialog"]'),open=false;
