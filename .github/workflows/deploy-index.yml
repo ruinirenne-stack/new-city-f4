@@ -1,0 +1,22 @@
+name: Deploy NEW CITY F4 index
+"on": workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Replace index.html from release asset
+        run: |
+          curl -fL "https://github.com/ruinirenne-stack/new-city-f4/releases/download/deploy-20261228/index.html" -o index.html.new
+          test "$(stat -c%s index.html.new)" = "53575383"
+          grep -m1 -o "<title>[^<]*</title>" index.html.new || true
+          mv index.html.new index.html
+          rm .github/workflows/deploy-index.yml
+          git config user.name "ruinirenne-stack"
+          git config user.email "ruinirenne-stack@users.noreply.github.com"
+          git add index.html .github/workflows/deploy-index.yml
+          git diff --cached --stat
+          git commit -m "Deploy NEW CITY F4 new version"
+          git push
