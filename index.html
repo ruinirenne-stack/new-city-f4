@@ -185,6 +185,67 @@ function ensureBoundClaims(){
  });
 }
 
+
+/* 2026-12-28 误注册重置：芮妮（成员01）不小心把成员02也注册成了自己，
+   刷新清不掉本机绑定。按她要求把成员02的人员和密码一起重置：
+   名字恢复「成员02」、资料清空、认领解除、密码校验值清除，
+   这台设备若绑的是成员02也一并解绑；成员01和其他成员不受影响。
+   判定只认这次误注册：成员02名字与成员01重名，或认领/资料时间在
+   2026-12-28 22:00（北京时间）之前；之后真正的成员02本人注册
+   （新名字、新时间）不会被误清。重置带新时间戳同步小云仓，
+   其他设备合并后也会变回空位。 */
+var SLOT2_RESET_CUTOFF=1798466400000;
+var SLOT2_RESET_KEY="f4-slot2-reset-20261228";
+function slot2DupName(n){n=(n||"").trim();return n==="芮妮"||n==="瑞妮"||n==="瑞尼"||n==="芮尼"}
+function applySlot2Reset(fromLoad){
+ if(!state||!Array.isArray(state.members))return false;
+ var m=null;state.members.forEach(function(x){if(x.slot===2)m=x});
+ var c=claimRecord(2);
+ var claimed=!!(c&&(c.claimedAt||0)>(c.releasedAt||0));
+ var legit=claimed&&(c.claimedAt||0)>SLOT2_RESET_CUTOFF&&!slot2DupName(c.name)&&!(m&&slot2DupName(m.nickname));
+ var need=false;
+ if(!legit){
+  if((m&&slot2DupName(m.nickname))||(c&&slot2DupName(c.name)))need=true;
+  else if(claimed&&(c.claimedAt||0)<=SLOT2_RESET_CUTOFF)need=true;
+  else if(m&&!isPlaceholderName((m.nickname||"").trim())&&(m.updatedAt||0)<=SLOT2_RESET_CUTOFF)need=true;
+  else if(c&&c.pwHash&&(c.pwAt||0)<=SLOT2_RESET_CUTOFF)need=true;
+ }
+ var bound2=false;
+ Object.keys(state.bindings||{}).forEach(function(k){if(state.bindings[k]===2)bound2=true});
+ var lsBound=null;try{lsBound=JSON.parse(localStorage.getItem("f4-bound-slot"))}catch(e){}
+ if(lsBound===2)bound2=true;
+ if(fromLoad){
+  var seen=false;try{seen=!!localStorage.getItem(SLOT2_RESET_KEY)}catch(e){}
+  /* 本机绑着成员02但资料已被云端清成空位时，上面判定看不出来；
+     新版第一次打开直接解绑，之后真正的成员02注册不受影响。 */
+  if(!seen&&bound2&&!legit)need=true;
+  if(!seen){try{localStorage.setItem(SLOT2_RESET_KEY,"1")}catch(e){}}
+ }
+ if(!need)return false;
+ var now=Date.now();
+ if(m){
+  var seed=null;SEED.members.forEach(function(x){if(x.slot===2)seed=x});
+  ["nickname","intro","tagline","mbti","zodiac","birthday","movie","idol","likes","habit","title","color","avatarUrl","coverUrl"].forEach(function(k){
+   m[k]=seed?seed[k]:(k==="nickname"?"成员02":k==="color"?"#B9C5D2":(k==="avatarUrl"||k==="coverUrl")?null:"")});
+  m.passwordHash=null;m.passwordSalt=null;m.recoveryHash=null;m.recoverySalt=null;
+  m.updatedAt=now;
+ }
+ state.claims=state.claims||{};
+ state.claims[2]={name:"成员02",claimedAt:(c&&c.claimedAt)||0,releasedAt:now,nameAt:now,pwHash:null,pwSalt:null,pwAt:now};
+ if(state.localNameReset)delete state.localNameReset[2];
+ if(state.localNameResetCloud)delete state.localNameResetCloud[2];
+ Object.keys(state.bindings||{}).forEach(function(k){if(state.bindings[k]===2)delete state.bindings[k]});
+ Object.keys(state.sessions||{}).forEach(function(k){if(state.sessions[k]&&state.sessions[k].slot===2)delete state.sessions[k]});
+ if(bound2){
+  try{
+   if(lsBound===2){localStorage.removeItem("f4-bound-slot");localStorage.removeItem("f4-device-token")}
+   var ss={};try{ss=JSON.parse(localStorage.getItem("f4-sessions"))||{}}catch(e){}
+   if(ss[2]){delete ss[2];localStorage.setItem("f4-sessions",JSON.stringify(ss))}
+  }catch(e){}
+ }
+ return true;
+}
+
 /* 2026-12-28 分享版首次绑定名字填错：下次打开一次性清除错误绑定，内容资料保留 */
 var BIND_RESET_KEY="f4-bind-reset-20261228";
 function clearBindingState(){
@@ -251,7 +312,9 @@ function load(){if(state)return Promise.resolve(state);if(loading)return loading
   });
   SEED.members.forEach(function(sm){if(!state.members.some(function(m){return m.slot===sm.slot}))state.members.push(Object.assign({},sm,{passwordHash:null,passwordSalt:null,recoveryHash:null,recoverySalt:null}))});
   normalizeState();
-  /* 不再一次性清除绑定：已绑定只能改名字/密码，不能换成员或解除认领 */
+  /* 不再一次性清除绑定：已绑定只能改名字/密码，不能换成员或解除认领；
+     唯一例外是上面成员02误注册重置，只清成员02。 */
+  if(applySlot2Reset(true))save({localOnly:true}).catch(function(){});
   ensureBoundClaims();ensureInferredClaims();backfillClaimVerifiers();
   startSyncLoop();
   var initial=pullCloud(true);
@@ -351,6 +414,7 @@ function canonicalShared(p){
   tombstones:sortedTombstones(p.tombstones)});
 }
 function sharedPayload(){
+ applySlot2Reset(false);
  ensureInferredClaims();
  var stamp=0;
  state.members.forEach(function(m){stamp=Math.max(stamp,m.updatedAt||0)});
@@ -435,6 +499,7 @@ function mergeShared(remote){
   return !(tomb&&tomb>=(i.updatedAt||i.createdAt||0));});
  state.nextId=Math.max(state.nextId||1,remote.nextId||1,
   Math.max.apply(null,state.items.map(function(i){return i.id}).concat([0]))+1);
+ applySlot2Reset(false);
  ensureInferredClaims();ensureBoundClaims();
  return canonicalShared(sharedPayload())!==before;
 }
@@ -832,16 +897,18 @@ function syncClaimVerifier(m){if(!m||!m.passwordHash)return;
 function fileUrl(f){return f?"data:"+f.mimeType+";base64,"+f.dataBase64:null}
 var actions={
  getState:function(){return pullCloud(false).then(function(){
+   applySlot2Reset(false);
    ensureInferredClaims();ensureBoundClaims();backfillClaimVerifiers();
    return {members:state.members.slice().sort(function(a,b){return a.slot-b.slot}).map(memberOut),
     items:state.items.slice().sort(function(a,b){return (b.createdAt-a.createdAt)||(b.id-a.id)}).slice(0,600).map(itemOut)}})},
  getBinding:function(a){return bindingSlot(a.deviceToken).then(function(s){return {slot:s,deviceToken:null}})},
  resetBinding:function(){throw new Error("选了哪个成员就是哪个成员，不能换人，也不能变回没绑定。名字填错或想改密码，请点左侧「改名字/密码」，先输入原密码验证后修改。")},
- bindDevice:function(a){return pullCloud(true).then(function(){return bindingSlot(a.deviceToken)}).then(function(existing){
+ bindDevice:function(a){return pullCloud(true).then(function(){applySlot2Reset(false);return bindingSlot(a.deviceToken)}).then(function(existing){
    if(existing!==null&&existing!==a.slot)throw new Error("这台设备已经绑定了一位成员，不能切换成其他成员。之后只能改自己的名字和密码；名字填错请点左侧「改名字/密码」，先输原密码验证后改对。");
    ensureInferredClaims();
    var m=findMember(a.slot);if(!m)throw new Error("找不到这位成员。");
    var name=(a.name||"").trim();if(!name||name.length>2)throw new Error("名字最多两个字");
+   if(a.slot!==1&&slot2DupName(name))throw new Error("「芮妮」已经是成员01了，不能再注册到其他成员位。请选你自己的成员位，填你自己的名字。");
    /* 本人换手机/换浏览器/换打开方式时，云端只剩「已认领」标记，这台
       设备没有绑定记录。以前这里直接拒绝，结果显示已绑定、本人却点不进
       自己的页面。现在允许本人把这台设备重新绑回自己，但必须亲手填对
@@ -890,6 +957,8 @@ var actions={
    return assertOwns(a.deviceToken,slot).then(function(){var m=findMember(slot);
      if(a.nickname!==undefined&&(!String(a.nickname).trim()||String(a.nickname).trim().length>2))
       throw new Error("名字不能为空，最多两个字。");
+     if(slot!==1&&a.nickname!==undefined&&slot2DupName(String(a.nickname)))
+      throw new Error("「芮妮」已经是成员01了，这个名字不能再用到其他成员位。");
      return Promise.all([normalizeUpload(a.avatar),normalizeUpload(a.cover)]).then(function(urls){
       assertSharedCapacity((urls[0]?urls[0].length:0)+(urls[1]?urls[1].length:0),
        (a.avatar&&m.avatarUrl?m.avatarUrl.length:0)+(a.cover&&m.coverUrl?m.coverUrl.length:0));
