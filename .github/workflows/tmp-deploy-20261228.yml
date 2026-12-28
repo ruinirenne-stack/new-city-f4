@@ -1,0 +1,35 @@
+name: tmp-deploy-20261228
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download release asset and replace index.html
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euxo pipefail
+          gh release download tmp-deploy-20261228-1626 --pattern "new-city-f4-xin-fen-xiang-ban.html" --dir /tmp/dl
+          ls -l /tmp/dl
+          size=$(stat -c%s /tmp/dl/new-city-f4-xin-fen-xiang-ban.html)
+          echo "asset_bytes=$size"
+          test "$size" = "55021096"
+          cp /tmp/dl/new-city-f4-xin-fen-xiang-ban.html index.html
+          size2=$(stat -c%s index.html)
+          echo "index_bytes=$size2"
+          test "$size2" = "55021096"
+          grep -q "本人点这里" index.html && echo "marker_found=本人点这里"
+          sha256sum index.html
+      - name: Commit index.html only
+        run: |
+          set -euxo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add index.html
+          git status --short
+          git diff --cached --stat
+          git commit -m "Deploy NEW CITY F4 fixed index.html"
+          git push
