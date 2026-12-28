@@ -1,0 +1,33 @@
+name: tmp-deploy-data-20261228
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download verify and replace index.html
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release download tmp-deploy-20261228-data --pattern 'f4-index.zip' --dir /tmp/dl
+          ls -l /tmp/dl
+          mkdir -p /tmp/unzip
+          unzip -o /tmp/dl/f4-index.zip -d /tmp/unzip
+          find /tmp/unzip -type f -printf '%s %p\n'
+          src=$(find /tmp/unzip -name 'new-city-f4-xin-fen-xiang-ban.html' -type f | head -n 1)
+          test -n "$src"
+          size=$(stat -c%s "$src")
+          echo "size=$size src=$src"
+          test "$size" = "86212079"
+          echo "0fccfdac3a8e93b1874ec59daaf89cc3bf4a31b66945871b6d244880431b401a  $src" | sha256sum -c -
+          cp "$src" index.html
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add index.html
+          git diff --cached --stat
+          git commit -m "Deploy NEW CITY F4 data recovery index.html"
+          git push
